@@ -82,15 +82,28 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to view the 
 
 **✉️ Set Up Environment Variables for EmailJS**
 
-Create a new file named `.env` in the root of your project and add the following content:
+Create a new file named `.env.local` in the root of your project and add the following content:
 
 ```env
 NEXT_PUBLIC_EMAILJS_SERVICE_ID=your_emailjs_service_id
 NEXT_PUBLIC_EMAILJS_TEMPLATE_ID=your_emailjs_template_id
 NEXT_PUBLIC_EMAILJS_PUBLIC_KEY=your_emailjs_public_key
+NEXT_PUBLIC_RECAPTCHA_SITE_KEY=your_recaptcha_v2_site_key
 ```
 Replace the placeholder values with your actual EmailJS credentials. You can obtain these credentials by signing up on the [EmailJS website](https://www.emailjs.com/).
 
+### Contact form spam protection
+
+The form includes a hidden honeypot, a simultaneous-submit guard, EmailJS headless-browser blocking, and a 60-second browser cooldown. These checks reduce basic automated submissions, but can be bypassed by calling EmailJS directly. Enable template-level CAPTCHA verification to protect the email endpoint:
+
+1. Register a **reCAPTCHA v2 “I'm not a robot” checkbox** key in the [Google reCAPTCHA admin console](https://www.google.com/recaptcha/admin/create) for `nagi-williams.com` (which also covers `www.nagi-williams.com`). Add `localhost` if needed for local testing.
+2. Set `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` to the **public site key** in `.env.local` and your deployment environment, then rebuild/redeploy. The widget appears when this variable is set. Without it, the form retains only the basic browser guards.
+3. In EmailJS, open template `template_3ej5j3k` → **Settings** → **Enable reCAPTCHA V2 verification**, enter the matching **secret key**, and save. Keep the secret in EmailJS; never put it in a `NEXT_PUBLIC_` variable. Coordinate this with deployment: requiring CAPTCHA before the updated widget is live will block legitimate messages too.
+4. In EmailJS's **Domains** allowlist, allow `https://www.nagi-williams.com` and `https://nagi-williams.com`. This is supplementary protection; it does not stop bots visiting the allowed site.
+
+The form sends the token as `g-recaptcha-response` and resets the widget after every send attempt. Once CAPTCHA is configured in both places, confirm an ordinary message works and that EmailJS rejects a request without a valid CAPTCHA token. CAPTCHA verification has not been tested against the live service without the site's keys and dashboard configuration.
+
+References: [EmailJS CAPTCHA setup](https://www.emailjs.com/docs/user-guide/adding-captcha-verification/), [EmailJS SDK options](https://www.emailjs.com/docs/sdk/options/), [EmailJS domain allowlist](https://www.emailjs.com/docs/faq/can-i-add-my-domain-to-allowlist/).
 
 
 

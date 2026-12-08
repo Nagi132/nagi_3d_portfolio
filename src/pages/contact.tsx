@@ -4,6 +4,7 @@ import emailjs from '@emailjs/browser';
 import { Canvas, useThree } from '@react-three/fiber';
 import { FaGithub, FaLinkedin, FaPaperPlane } from 'react-icons/fa';
 import Alert from '@/components/Alert';
+import ContactCaptcha, { type ContactCaptchaHandle } from '@/components/ContactCaptcha';
 import Navbar from '@/components/Navbar';
 import useAlert from '@/hooks/useAlert';
 import Fox from '@/models/Fox';
@@ -13,6 +14,8 @@ interface ContactProps {
   email: string;
   message: string;
 }
+
+const recaptchaSiteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY;
 
 const ContactFox = ({ currentAnimation }: { currentAnimation: string }) => {
   const canvasHeight = useThree((state) => state.size.height);
@@ -35,7 +38,8 @@ const ContactFox = ({ currentAnimation }: { currentAnimation: string }) => {
 };
 
 const Contact: React.FC = () => {
-  const formRef = useRef<HTMLFormElement>(null);
+  const captchaRef = useRef<ContactCaptchaHandle>(null);
+  const submittingRef = useRef(false);
   const [formState, setFormState] = useState<ContactProps>({
     name: '',
     email: '',
@@ -46,41 +50,66 @@ const Contact: React.FC = () => {
   const { alert, showAlert, hideAlert } = useAlert();
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setFormState({ ...formState, [event.target.name]: event.target.value });
+    const { name, value } = event.target;
+    setFormState((previous) => ({ ...previous, [name]: value }));
   };
 
   const handleFocus = () => setCurrentAnimation('walk');
   const handleBlur = () => setCurrentAnimation('idle');
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submittingRef.current) return;
+
+    // Supplementary browser guards; enforce CAPTCHA in EmailJS to protect direct API calls.
+    if (new FormData(event.currentTarget).get('company_website')) return;
+
+    const name = formState.name.trim();
+    const email = formState.email.trim();
+    const message = formState.message.trim();
+    if (!name || !email || !message) {
+      showAlert({ text: 'Please fill in your name, email, and message.', type: 'danger' });
+      return;
+    }
+
+    const captchaToken = captchaRef.current?.getResponse() ?? '';
+    if (recaptchaSiteKey && !captchaToken) {
+      showAlert({ text: 'Please complete the verification before sending.', type: 'danger' });
+      return;
+    }
+
+    submittingRef.current = true;
     setIsLoading(true);
     setCurrentAnimation('hit');
 
-    if (!formRef.current) return;
-
-    emailjs
-      .sendForm(
+    try {
+      await emailjs.send(
         process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID!,
         process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID!,
-        formRef.current,
-        process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY!,
-      )
-      .then(() => {
-        setIsLoading(false);
-        showAlert({ text: 'Message sent successfully!', type: 'success' });
-
-        setTimeout(() => {
-          setFormState({ name: '', email: '', message: '' });
-          setCurrentAnimation('idle');
-        }, 3000);
-      })
-      .catch((error) => {
-        setIsLoading(false);
-        setCurrentAnimation('idle');
-        console.error(error);
-        showAlert({ text: 'An error occurred, please try again later.', type: 'danger' });
+        { name, email, message, 'g-recaptcha-response': captchaToken },
+        {
+          publicKey: process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY!,
+          blockHeadless: true,
+          limitRate: { id: 'portfolio-contact', throttle: 60_000 },
+        },
+      );
+      setFormState({ name: '', email: '', message: '' });
+      showAlert({ text: 'Message sent successfully!', type: 'success' });
+    } catch (error) {
+      const status = error instanceof emailjs.EmailJSResponseStatus ? error.status : undefined;
+      showAlert({
+        text: status === 429
+          ? 'Please wait one minute between messages, then try again.'
+          : 'Your message could not be sent. Please wait one minute and try again.',
+        type: 'danger',
       });
+    } finally {
+      submittingRef.current = false;
+      setIsLoading(false);
+      setCurrentAnimation('idle');
+      // Tokens are single-use, including when a request fails after verification.
+      captchaRef.current?.reset();
+    }
   };
 
   const foxStatus = isLoading
@@ -135,7 +164,13 @@ const Contact: React.FC = () => {
           </header>
 
           <div className="mt-10 grid gap-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(20rem,0.92fr)] lg:items-stretch lg:gap-10">
-            <form ref={formRef} onSubmit={handleSubmit}>
+            <form onSubmit={handleSubmit}>
+              <div className="absolute -left-[10000px] h-px w-px overflow-hidden" aria-hidden="true">
+                <label>
+                  Leave this field empty
+                  <input type="text" name="company_website" tabIndex={-1} autoComplete="off" />
+                </label>
+              </div>
               <div className="border-y border-slate-300/80">
                 <label className="group block border-b border-slate-300/70 px-1 py-4 transition-colors focus-within:border-sky-500 sm:px-3">
                   <span className="font-mono text-[0.65rem] font-semibold uppercase tracking-[0.15em] text-slate-500 group-focus-within:text-sky-700">
@@ -148,6 +183,8 @@ const Contact: React.FC = () => {
                     className={fieldClassName}
                     placeholder="Your name"
                     required
+                    maxLength={100}
+                    disabled={isLoading}
                     value={formState.name}
                     onChange={handleChange}
                     onFocus={handleFocus}
@@ -166,6 +203,8 @@ const Contact: React.FC = () => {
                     className={fieldClassName}
                     placeholder="you@example.com"
                     required
+                    maxLength={254}
+                    disabled={isLoading}
                     value={formState.email}
                     onChange={handleChange}
                     onFocus={handleFocus}
@@ -183,6 +222,8 @@ const Contact: React.FC = () => {
                     className={`${fieldClassName} min-h-[132px] resize-y`}
                     placeholder="What would you like to talk about?"
                     required
+                    maxLength={5000}
+                    disabled={isLoading}
                     value={formState.message}
                     onChange={handleChange}
                     onFocus={handleFocus}
@@ -190,6 +231,8 @@ const Contact: React.FC = () => {
                   />
                 </label>
               </div>
+
+              {recaptchaSiteKey ? <ContactCaptcha ref={captchaRef} siteKey={recaptchaSiteKey} /> : null}
 
               <button
                 type="submit"
